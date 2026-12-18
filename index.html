@@ -281,6 +281,34 @@
     </div>
   </div>
 
+  <!-- 画像切り取り（トリミング）モーダル -->
+  <div id="cropModal" class="hidden fixed inset-0 z-[60] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white w-full max-w-sm rounded-3xl shadow-2xl p-5 space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-extrabold text-slate-800">画像を切り抜く</h3>
+        <button id="cropCancelTopBtn" type="button" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center font-bold">×</button>
+      </div>
+      <p class="text-[11px] text-slate-500">枠の中をドラッグ（指でスワイプ）して位置を調整し、下のスライダーで拡大・縮小できます。</p>
+      <div class="flex justify-center">
+        <canvas id="cropCanvas" width="240" height="300" class="rounded-2xl border-2 border-pink-300 bg-slate-100 touch-none cursor-grab active:cursor-grabbing shadow-inner"></canvas>
+      </div>
+      <div class="space-y-1">
+        <div class="flex justify-between text-[11px] font-bold text-slate-500">
+          <span>ズーム</span>
+          <span id="cropZoomLabel">100%</span>
+        </div>
+        <input id="cropZoomSlider" type="range" min="1" max="3" step="0.02" value="1" class="w-full accent-pink-500" />
+      </div>
+      <div class="flex items-center justify-between gap-2 pt-1">
+        <button id="cropResetBtn" type="button" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold">位置リセット</button>
+        <div class="flex gap-2">
+          <button id="cropCancelBtn" type="button" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold">キャンセル</button>
+          <button id="cropApplyBtn" type="button" class="px-4 py-2 rounded-xl bg-gradient-to-r from-pink-500 to-purple-500 text-white text-xs font-bold shadow-md">この範囲で決定</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- トースト通知 -->
   <div id="toast" class="hidden fixed bottom-24 left-1/2 -translate-x-1/2 z-50 bg-slate-800 text-white px-4 py-2.5 rounded-2xl text-xs font-bold shadow-xl whitespace-nowrap"></div>
 
@@ -628,11 +656,116 @@
     });
 
     // 画像読み込み
+    const cropModal = document.getElementById('cropModal');
+    const cropCanvas = document.getElementById('cropCanvas');
+    const cropCtx = cropCanvas.getContext('2d');
+    const cropZoomSlider = document.getElementById('cropZoomSlider');
+    const cropZoomLabel = document.getElementById('cropZoomLabel');
+    let cropImg = null;
+    let cropScale = 1;
+    let cropOffsetX = 0;
+    let cropOffsetY = 0;
+    let cropDragging = false;
+    let cropLastX = 0;
+    let cropLastY = 0;
+
+    function drawCropCanvas() {
+      if (!cropImg) return;
+      const cw = cropCanvas.width;
+      const ch = cropCanvas.height;
+      cropCtx.clearRect(0, 0, cw, ch);
+      cropCtx.fillStyle = '#f1f5f9';
+      cropCtx.fillRect(0, 0, cw, ch);
+
+      const baseScale = Math.max(cw / cropImg.width, ch / cropImg.height);
+      const drawW = cropImg.width * baseScale * cropScale;
+      const drawH = cropImg.height * baseScale * cropScale;
+      const x = (cw - drawW) / 2 + cropOffsetX;
+      const y = (ch - drawH) / 2 + cropOffsetY;
+      cropCtx.drawImage(cropImg, x, y, drawW, drawH);
+    }
+
+    function openCropModal(dataUrl) {
+      const img = new Image();
+      img.onload = () => {
+        cropImg = img;
+        cropScale = 1;
+        cropOffsetX = 0;
+        cropOffsetY = 0;
+        cropZoomSlider.value = '1';
+        cropZoomLabel.textContent = '100%';
+        drawCropCanvas();
+        cropModal.classList.remove('hidden');
+      };
+      img.src = dataUrl;
+    }
+
+    function closeCropModal() {
+      cropModal.classList.add('hidden');
+      document.getElementById('imageInput').value = '';
+    }
+
+    cropZoomSlider.addEventListener('input', (e) => {
+      cropScale = parseFloat(e.target.value);
+      cropZoomLabel.textContent = `${Math.round(cropScale * 100)}%`;
+      drawCropCanvas();
+    });
+
+    cropCanvas.addEventListener('pointerdown', (e) => {
+      cropDragging = true;
+      cropLastX = e.clientX;
+      cropLastY = e.clientY;
+      cropCanvas.setPointerCapture(e.pointerId);
+    });
+    cropCanvas.addEventListener('pointermove', (e) => {
+      if (!cropDragging) return;
+      cropOffsetX += e.clientX - cropLastX;
+      cropOffsetY += e.clientY - cropLastY;
+      cropLastX = e.clientX;
+      cropLastY = e.clientY;
+      drawCropCanvas();
+    });
+    cropCanvas.addEventListener('pointerup', () => { cropDragging = false; });
+    cropCanvas.addEventListener('pointercancel', () => { cropDragging = false; });
+
+    document.getElementById('cropResetBtn').addEventListener('click', () => {
+      cropScale = 1;
+      cropOffsetX = 0;
+      cropOffsetY = 0;
+      cropZoomSlider.value = '1';
+      cropZoomLabel.textContent = '100%';
+      drawCropCanvas();
+    });
+    document.getElementById('cropCancelBtn').addEventListener('click', closeCropModal);
+    document.getElementById('cropCancelTopBtn').addEventListener('click', closeCropModal);
+
+    document.getElementById('cropApplyBtn').addEventListener('click', () => {
+      if (!cropImg) return;
+      const outCanvas = document.createElement('canvas');
+      outCanvas.width = 320;
+      outCanvas.height = 400;
+      const outCtx = outCanvas.getContext('2d');
+      outCtx.fillStyle = '#ffffff';
+      outCtx.fillRect(0, 0, outCanvas.width, outCanvas.height);
+
+      const ratio = outCanvas.width / cropCanvas.width;
+      const baseScale = Math.max(cropCanvas.width / cropImg.width, cropCanvas.height / cropImg.height);
+      const drawW = cropImg.width * baseScale * cropScale * ratio;
+      const drawH = cropImg.height * baseScale * cropScale * ratio;
+      const x = (outCanvas.width - drawW) / 2 + cropOffsetX * ratio;
+      const y = (outCanvas.height - drawH) / 2 + cropOffsetY * ratio;
+      outCtx.drawImage(cropImg, x, y, drawW, drawH);
+
+      currentImageData = outCanvas.toDataURL('image/jpeg', 0.85);
+      cropModal.classList.add('hidden');
+      showToast('画像を切り抜きました');
+    });
+
     document.getElementById('imageInput').addEventListener('change', (e) => {
       const file = e.target.files[0];
       if (!file) return;
       const reader = new FileReader();
-      reader.onload = (ev) => { currentImageData = ev.target.result; };
+      reader.onload = (ev) => { openCropModal(ev.target.result); };
       reader.readAsDataURL(file);
     });
 
